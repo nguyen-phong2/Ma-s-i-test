@@ -1,0 +1,564 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <title>World Time Sky Logic Simulator</title>
+ function drawMoon(time, sk <style>
+    html, body { margin: 0; padding: 0; background: #000; overflow: hidden; }
+    #ui {
+      position: fixed;
+      bottom: 10px; left: 10px;
+      background: rgba(0,0,0,0.6);
+      color: #fff; padding: 10px;
+      font-family: monospace; font-size: 12px;
+    }
+  </style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="ui">
+  Time <input id="time" type="range" min="0" max="1" step="0.001" />
+  <span id="timeVal"></span><br/>
+  Day: <span id="dayVal">1</span><br/>
+  SkyCtx
+  <select id="skySelect">
+    <option value="world1">world1</option>
+    <option value="map1">map1</option>
+  </select>
+</div>
+<script>
+	
+	let manualTime = false;
+const timeSlider = document.getElementById('time');
+timeSlider.addEventListener('input', e => {
+  manualTime = true;
+  time = parseFloat(e.target.value);
+  tUI.textContent = time.toFixed(3);
+});
+
+timeSlider.addEventListener('change', () => {
+  manualTime = false;
+});
+
+// ================= CANVAS =================
+const canvas = document.getElementById('c');
+const ctx = canvas.getContext('2d');
+let vw, vh;
+function resize(){ vw = canvas.width = innerWidth; vh = canvas.height = innerHeight; }
+addEventListener('resize', resize); resize();
+
+function rgb(a){ return `rgb(${a[0]},${a[1]},${a[2]})`; }
+function lerp(a,b,t){ return a+(b-a)*t; }
+
+// ================= SKY CONTEXT =================
+SKY_CONTEXT = {
+  world1:{
+  skyTop:0,
+  skyBottom:0.72,   // 🔽 trùng ground
+
+  sun:{ x:0.75, baseT:1, range:0.8 },
+moon:{ x:0.25, baseT:1, range:0.75 },
+
+  cloud:{ tMin:0.18, tMax:0.42 }
+},
+
+  map1:{ skyTop:0, skyBottom:0.45,
+    sun:{x:0.7, baseT:0.35, range:0.2},
+    moon:{x:0.3, baseT:0.35, range:0.2},
+    cloud:{tMin:0.1, tMax:0.35}
+  }
+};
+
+function skyToScreenY(t, ctxSky){
+  return vh*ctxSky.skyTop + (vh*ctxSky.skyBottom - vh*ctxSky.skyTop)*t;
+}
+
+// ================= LIGHT =================
+function getLight(time){
+  const arc = Math.sin(time * Math.PI * 2);
+  return Math.max(0, arc);
+}
+
+
+// ================= SKY =================
+function lerpColor(a,b,t){ return a.map((v,i)=>Math.round(v+(b[i]-v)*t)); }
+
+function drawSky(time){
+  const light = getLight(time);
+
+  const nightTop=[10,12,30], nightBottom=[5,5,15];
+  const dawnTop=[75,108,183], dawnBottom=[244,162,97];
+  const dayTop=[120,180,255], dayBottom=[255,220,160];
+
+  let top, bottom;
+
+  if (light <= 0) {
+    // 🌑 night
+    top = nightTop;
+    bottom = nightBottom;
+  }
+  else if (light < 0.25) {
+    // 🌅 dawn / dusk
+    const t = light / 0.25;
+    top = lerpColor(nightTop, dawnTop, t);
+    bottom = lerpColor(nightBottom, dawnBottom, t);
+  }
+  else if (light < 0.7) {
+    // 🌤️ dawn -> day
+    const t = (light - 0.25) / (0.7 - 0.25);
+    top = lerpColor(dawnTop, dayTop, t);
+    bottom = lerpColor(dawnBottom, dayBottom, t);
+  }
+  else {
+    // ☀️ day
+    top = dayTop;
+    bottom = dayBottom;
+  }
+
+  const g = ctx.createLinearGradient(0,0,0,vh);
+  g.addColorStop(0, rgb(top));
+  g.addColorStop(1, rgb(bottom));
+  ctx.fillStyle = g;
+  ctx.fillRect(0,0,vw,vh);
+}
+
+
+// ================= STARS =================
+let stars = [];
+const skySel=document.getElementById('skySelect');
+generateStars(SKY_CONTEXT[skySel.value]);
+
+skySel.addEventListener('change', () => {
+  generateStars(SKY_CONTEXT[skySel.value]);
+});
+
+function generateStars(sky){
+  stars = Array.from({length:120},()=>({
+    x: Math.random(),                       // 0..1 ngang
+    y: Math.random() * sky.skyBottom,       // chỉ trong vùng trời
+    r: Math.random() < 0.2 ? 2 : 1
+  }));
+}
+
+function drawStars(light, sky){
+  if (light > 0.4) return;
+
+  const a = (0.4 - light) / 0.4;
+
+  ctx.save();
+  ctx.globalAlpha = a;
+  ctx.fillStyle = '#fff';
+
+  for (const s of stars){
+  const fade = 1 - s.y / sky.skyBottom;
+ctx.globalAlpha = a * fade;
+    ctx.fillRect(
+      s.x * vw,
+      s.y * vh,
+      s.r,
+      s.r
+    );
+  }
+
+  ctx.restore();
+}
+
+// ================= SUN =================
+function drawSun(time, sky) {
+  const arc = Math.sin(time * Math.PI * 2);
+  if (arc <= 0) return; // dưới chân trời
+
+  const t = sky.sun.baseT - arc * sky.sun.range;
+  const x = vw * sky.sun.x;
+  const y = skyToScreenY(t, sky);
+  const r = 50;
+
+  const g = ctx.createRadialGradient(x,y,10,x,y,r);
+  g.addColorStop(0,'rgba(255,240,200,1)');
+  g.addColorStop(0.6,'rgba(255,200,120,0.6)');
+  g.addColorStop(1,'rgba(255,160,80,0)');
+
+  ctx.fillStyle = g;
+  ctx.beginPath();
+  ctx.arc(x, y, r, 0, Math.PI * 2);
+  ctx.fill();
+}
+
+
+// ================= MOON + PHASE =================
+let moonPhase=0, moonPhaseStep=0.12;
+function onNightStart(){ moonPhase+=moonPhaseStep; if(moonPhase>1) moonPhase-=1; }
+function getMoonPhaseValue(){
+  // [-1 .. 1] → đủ 🌘🌒🌓🌔🌕🌖🌗🌘
+  return Math.sin(moonPhase * Math.PI * 2);
+}
+function getMoonLight(){
+  // độ sáng trăng theo pha
+  return 0.25 + 0.75 * Math.abs(Math.sin(moonPhase * Math.PI * 2));
+}
+const moonCanvas = document.createElement('canvas');
+moonCanvas.width = 128;
+moonCanvas.height = 128;
+const moonCtx = moonCanvas.getContext('2d');
+
+function renderMoonBuffer(phase) {
+  const ctx = moonCtx;
+  const r = 32;
+  const cx = 64;
+  const cy = 64;
+
+  ctx.clearRect(0, 0, 128, 128);
+  ctx.save();
+
+  // 🌕 trăng sáng – LUÔN rõ
+  ctx.beginPath();
+  ctx.arc(cx, cy, r, 0, Math.PI * 2);
+  ctx.fillStyle = 'rgb(230,230,255)';
+  ctx.shadowColor = 'rgba(255,255,255,0.4)';
+  ctx.shadowBlur = 6;
+  ctx.fill();
+
+  ctx.shadowBlur = 0;
+
+  // 🌘 khoét pha – TRONG SUỐT THẬT
+  ctx.globalCompositeOperation = 'destination-out';
+  ctx.beginPath();
+  ctx.arc(cx + phase * r, cy, r, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.restore();
+}
+
+
+function drawMoon(time, sky) {
+  const arc = Math.sin((time + 0.5) * Math.PI * 2);
+  if (arc <= 0) return; // chưa lên thì không vẽ
+
+  const t = sky.moon.baseT - arc * sky.moon.range;
+  const x = vw * sky.moon.x;
+  const y = skyToScreenY(t, sky);
+
+  const phase = getMoonPhaseValue(); // -1 → 1
+
+  renderMoonBuffer(phase);
+
+  ctx.drawImage(moonCanvas, x - 64, y - 64);
+}
+
+// ================= CLOUDS =================
+let clouds = [];
+let cloudTime = 0;
+let cloudDensity = 0;
+let heavyCloud = 0;
+let prevRaining = false;
+let rainbowCooldown = 0;
+let rainbow = {
+  active: false,
+  life: 0
+};
+
+function generateClouds(){
+  clouds = [];
+  for(let i=0;i<6;i++){
+    clouds.push({
+      x: Math.random()*vw,
+      yNorm: Math.random(),
+      r: 35 + Math.random()*30,
+      vx: 0.5 + Math.random()*3,
+      phase: Math.random()*Math.PI*2,
+      amp: 1 + Math.random()*3,
+      rain: [],
+      lastRain: 0
+    });
+  }
+}
+
+function drawClouds(light, moonLight, sky){
+  cloudTime = time * Math.PI * 2;
+  cloudDensity = 0;
+  heavyCloud = 0;
+
+  const c = sky.cloud;
+  const yMin = skyToScreenY(c.tMin, sky);
+  const yMax = skyToScreenY(c.tMax, sky);
+
+  const sunArc = Math.sin(time * Math.PI * 2);
+  const sunX = vw * sky.sun.x;
+  const sunY = skyToScreenY(sky.sun.baseT - sunArc * sky.sun.range, sky);
+
+  const moonArc = Math.sin((time + 0.5) * Math.PI * 2);
+  const moonX = vw * sky.moon.x;
+  const moonY = skyToScreenY(sky.moon.baseT - moonArc * sky.moon.range, sky);
+
+  clouds.forEach(o=>{
+    // ===== MOVE =====
+    const dt = time - (o._t ?? time);
+    o._t = time;
+    o.x += o.vx * (0.2 + light) * dt * vw;
+    if (o.x - o.r > vw) {
+      o.x = -o.r;
+      o.isRainCloud = false; // reset khi quay vòng
+    }
+
+    // ===== POS =====
+    const yBase = lerp(yMin, yMax, o.yNorm);
+    const y = yBase + Math.sin(cloudTime + o.phase) * o.amp;
+
+    // ===== DENSITY =====
+    const isHeavy = o.r > 55 && y > (yMin + yMax) * 0.55;
+    if (o.r > 45) cloudDensity++;
+    if (isHeavy) heavyCloud++;
+
+    // ===== RAIN STATE =====
+    if (isHeavy) o.isRainCloud = true;
+
+    // ===== COLOR =====
+    let base = o.isRainCloud
+      ? [60, 60, 70]
+      : lerpColor([90,100,130],[255,220,190],light);
+
+    const alpha = o.isRainCloud ? 0.55 : 0.4;
+    ctx.fillStyle = `rgba(${base.join(',')},${alpha})`;
+
+    // ===== DRAW CLOUD =====
+    ctx.beginPath();
+    ctx.arc(o.x, y, o.r, 0, Math.PI * 2);
+    ctx.arc(o.x + o.r, y + 6, o.r * 0.85, 0, Math.PI * 2);
+    ctx.arc(o.x - o.r, y + 10, o.r * 0.75, 0, Math.PI * 2);
+    ctx.fill();
+
+    // ===== 🌙 MOON EDGE =====
+    if (moonArc > 0){
+      const d = Math.hypot(o.x - moonX, y - moonY);
+      const hit = Math.max(0, 1 - d / (o.r * 1.5));
+      if (hit > 0.1){
+        ctx.globalCompositeOperation = 'lighter';
+        ctx.strokeStyle = `rgba(255,255,255,${hit * moonLight * 0.8})`;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(o.x, y, o.r * 1.02, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.globalCompositeOperation = 'source-over';
+      }
+    }
+
+    // ===== ☀️ SUN EDGE =====
+    if (sunArc > 0){
+      const d = Math.hypot(o.x - sunX, y - sunY);
+      const hit = Math.max(0, 1 - d / (o.r * 2));
+      if (hit > 0.15){
+        ctx.globalCompositeOperation = 'screen';
+        ctx.strokeStyle = `rgba(255,220,150,${hit * 0.9})`;
+        ctx.lineWidth = 2.5;
+        ctx.beginPath();
+        ctx.arc(o.x, y, o.r * 1.05, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.globalCompositeOperation = 'source-over';
+      }
+    }
+
+    // ===== 🌧️ RAIN + ⚡ LIGHTNING =====
+    if (o.isRainCloud){
+      spawnRainFromCloud(o, y, sky);
+
+      if (Math.random() < 0.002){
+        spawnLightningFromCloud(o, y, sky);
+      }
+    }
+  });
+}
+
+// ================= RAIN =================
+function spawnRainFromCloud(o, y, sky){
+  const skyBottomY = skyToScreenY(sky.skyBottom, sky);
+
+  const isHeavyRain = o.r > 60;
+  const interval = isHeavyRain ? 0.012 : 0.035;
+  if (time - o.lastRain < interval) return;
+  o.lastRain = time;
+
+  const count = isHeavyRain ? 6 : 2;
+
+  for (let i = 0; i < count; i++) {
+    o.rain.push({
+      x: o.x + (Math.random() - 0.5) * o.r * 1.6,
+      y: y + o.r * 0.5,
+      v: isHeavyRain ? 900 + Math.random() * 400 : 400 + Math.random() * 200,
+      len: isHeavyRain ? 14 : 8,
+      alpha: isHeavyRain ? 0.6 : 0.35,
+      yEnd: skyBottomY + Math.random() * (vh - skyBottomY)
+    });
+  }
+}
+
+function drawRain(){
+  ctx.beginPath();
+
+  clouds.forEach(o=>{
+    o.rain = o.rain.filter(r=>{
+      const dt = time - (r._t ?? time);
+      r._t = time;
+
+      r.y += r.v * dt * 60;
+      if (r.y > r.yEnd) return false;
+
+      ctx.strokeStyle = `rgba(200,220,255,${r.alpha})`;
+      ctx.moveTo(r.x, r.y);
+      ctx.lineTo(r.x + 2, r.y + r.len);
+      return true;
+    });
+  });
+
+  ctx.stroke();
+}
+
+
+function drawRainbow(sky){
+  if(!rainbow.active) return;
+
+  const skyBottomY = skyToScreenY(sky.skyBottom, sky);
+  const cx = vw * 0.5;
+  const cy = skyBottomY + vh * 0.25;
+  const r0 = vw * 0.35;
+
+  const colors = [
+    [255,0,0],
+    [255,128,0],
+    [255,255,0],
+    [0,200,0],
+    [0,150,255],
+    [100,0,200]
+  ];
+
+  colors.forEach((c,i)=>{
+    ctx.strokeStyle = `rgba(${c.join(',')},${rainbow.life * 0.5})`;
+    ctx.lineWidth = 10;
+    ctx.beginPath();
+    ctx.arc(cx, cy, r0 + i*10, Math.PI, Math.PI*2);
+    ctx.stroke();
+  });
+
+  rainbow.life *= 0.995;
+  if(rainbow.life < 0.05) rainbow.active = false;
+}
+
+// ================= LIGHTNING =================
+let lightning = null;
+
+function spawnLightningFromCloud(o, y, sky){
+  const skyBottomY = skyToScreenY(sky.skyBottom, sky);
+  const endY = skyBottomY + Math.random() * (vh - skyBottomY);
+
+  const path = [];
+  let x = o.x + (Math.random() - 0.5) * o.r * 0.6;
+  let y0 = y + o.r * 0.5;
+
+  while (y0 < endY) {
+    path.push({ x, y: y0 });
+    x += (Math.random() - 0.5) * 35;
+    y0 += 25 + Math.random() * 30;
+  }
+
+  lightning = {
+    path,
+    life: 1
+  };
+}
+
+
+function drawLightning(){
+  if(!lightning) return;
+
+  ctx.strokeStyle = `rgba(255,255,255,${lightning.life})`;
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  lightning.path.forEach((p,i)=>{
+    i ? ctx.lineTo(p.x,p.y) : ctx.moveTo(p.x,p.y);
+  });
+  ctx.stroke();
+
+  ctx.fillStyle = `rgba(255,255,255,${lightning.life*0.4})`;
+  ctx.fillRect(0,0,vw,vh);
+
+  lightning.life *= 0.7;
+  if(lightning.life < 0.05) lightning = null;
+}
+
+// ================= GROUND + VILLAGE =================
+let groundProfile=[], villageData={};
+function generateVillage(){ const houses=[]; const baseGroundY=vh*0.72; for(let i=0;i<16;i++) houses.push({x:(i/16)*vw+Math.random()*40,w:50+Math.random()*40,h:30+Math.random()*50,shade:30+Math.random()*40,windows:Math.random()>0.5}); villageData={baseGroundY,houses}; }
+function drawGround(){ groundProfile=[]; ctx.beginPath(); ctx.moveTo(0,vh); for(let x=0;x<=vw;x+=4){ const y=villageData.baseGroundY+Math.sin(x*0.01)*16+Math.cos(x*0.02)*8; groundProfile[Math.floor(x)]=y; ctx.lineTo(x,y);} ctx.lineTo(vw,vh); ctx.closePath(); const g=ctx.createLinearGradient(0,villageData.baseGroundY,0,vh); g.addColorStop(0,'#3a5f4b'); g.addColorStop(1,'#1b1a2f'); ctx.fillStyle=g; ctx.fill(); }
+function getGroundY(x){ const xi=Math.floor(x); for(let i=0;i<4;i++){ if(groundProfile[xi-i]!=null) return groundProfile[xi-i]; if(groundProfile[xi+i]!=null) return groundProfile[xi+i]; } return villageData.baseGroundY; }
+function drawVillage(){ villageData.houses.forEach(h=>{ const mid=Math.floor(h.x+h.w/2); const gy=getGroundY(mid); ctx.fillStyle=`rgb(${h.shade+20},${h.shade},${h.shade-10})`; ctx.fillRect(h.x,gy-h.h,h.w,h.h); ctx.beginPath(); ctx.moveTo(h.x,gy-h.h); ctx.lineTo(h.x+h.w/2,gy-h.h-14); ctx.lineTo(h.x+h.w,gy-h.h); ctx.closePath(); ctx.fillStyle=`rgb(${h.shade-30},${h.shade-30},${h.shade-30})`; ctx.fill(); if(h.windows){ ctx.fillStyle='rgba(255,180,100,0.75)'; ctx.fillRect(h.x+h.w*0.25,gy-h.h+8,8,10);} }); }
+
+// ================= FOG (FULL LOGIC) =================
+let groundFog=[], groundFogTime=0;
+function initGroundFog(){ groundFog=[]; for(let i=0;i<3;i++) groundFog.push({ x:Math.random()*vw, yOffset:30+Math.random()*70, w:160+Math.random()*240, h:10+Math.random()*10, speed:0.02+Math.random()*0.025, alpha:0.14+Math.random()*0.06, blobs:2+Math.floor(Math.random()*2), yJitter:(Math.random()-0.5)*4 }); }
+function drawOverlayLayer(cb){ ctx.save(); ctx.globalCompositeOperation='source-over'; cb(); ctx.restore(); }
+function drawGroundFog(light=1, moonLight=0){ if(light>0.35) return; if(!groundFog.length) initGroundFog(); groundFogTime+=0.1; drawOverlayLayer(()=>{ ctx.save(); groundFog.forEach(f=>{ const drift=(groundFogTime*f.speed*40+f.x)%(vw+f.w); const fogAlpha=f.alpha*(0.3+moonLight*0.7); for(let i=0;i<f.blobs;i++){ const ox=drift+(i-0.5)*f.w*0.35; const oy=getGroundY(ox)+f.yOffset+f.yJitter; const g=ctx.createRadialGradient(ox,oy,f.h*0.2,ox,oy,f.w*0.55); g.addColorStop(0,`rgba(220,220,230,${fogAlpha})`); g.addColorStop(0.6,`rgba(220,220,230,${fogAlpha*0.6})`); g.addColorStop(1,'rgba(220,220,230,0)'); ctx.fillStyle=g; ctx.beginPath(); ctx.ellipse(ox,oy,f.w*0.8,f.h,0,0,Math.PI*2); ctx.fill(); }}); ctx.globalCompositeOperation='destination-out'; ctx.beginPath(); ctx.moveTo(0,0); for(let x=0;x<=vw;x+=4) ctx.lineTo(x,getGroundY(x)); ctx.lineTo(vw,0); ctx.closePath(); ctx.fill(); ctx.restore(); }); }
+function drawFog(strength=1, moonLight=0, light=1){ if(light>0.35||moonLight<=0) return; const baseY=getGroundY(vw/2); const m=0.4+moonLight*0.6; drawOverlayLayer(()=>{ ctx.save(); const g=ctx.createLinearGradient(0,baseY-40,0,vh); g.addColorStop(0,'rgba(200,200,220,0)'); g.addColorStop(0.3,`rgba(200,200,220,${0.12*strength*m})`); g.addColorStop(0.7,`rgba(180,180,200,${0.22*strength*m})`); g.addColorStop(1,`rgba(160,160,180,${0.32*strength*m})`); ctx.fillStyle=g; ctx.fillRect(0,baseY-40,vw,vh); ctx.globalCompositeOperation='destination-out'; ctx.beginPath(); ctx.moveTo(0,0); for(let x=0;x<=vw;x+=4) ctx.lineTo(x,getGroundY(x)); ctx.lineTo(vw,0); ctx.closePath(); ctx.fill(); ctx.restore(); }); }
+
+// ================= WORLD =================
+function drawWorldTime({time, sky}){
+  const light = getLight(time);
+  const moonLight = getMoonLight();
+
+  drawSky(time);
+
+  const isRaining = clouds.some(o => o.rain.length > 0);
+
+  if (isRaining) {
+    ctx.fillStyle = 'rgba(30,30,50,0.25)';
+    ctx.fillRect(0, 0, vw, vh);
+  }
+
+  drawStars(light, sky);
+  drawMoon(time, sky);
+  drawClouds(light, moonLight, sky);
+  drawSun(time, sky);
+
+  drawGround();
+  drawVillage();
+
+  if (isRaining) drawRain();
+  drawLightning();
+
+  if (!isRaining && prevRaining && light > 0.5 && rainbowCooldown <= 0) {
+    rainbow.active = true;
+    rainbow.life = 1;
+    rainbowCooldown = 5;
+  }
+  rainbowCooldown -= 0.016;
+  prevRaining = isRaining;
+
+  drawRainbow(sky);
+
+  if (cloudDensity >= 4) {
+    drawGroundFog(light, moonLight);
+  } else if (light < 0.35) {
+    drawFog(1, moonLight, light);
+  }
+}
+
+// ================= TIME LOOP =================
+generateClouds(); generateVillage();
+let time=0, day=1, lastNight=false;
+const tUI=timeVal=document.getElementById('timeVal'); const dUI=document.getElementById('dayVal');
+
+function loop(){
+  if (!manualTime) time += 0.0005;
+  if(time>=1){ time=0; day++; dUI.textContent=day; }
+  timeSlider.value = time;
+  
+  const light=getLight(time);
+  if(light<0.01&&!lastNight){ onNightStart(); lastNight=true; }
+  if(light>0.05) lastNight=false;
+  tUI.textContent=time.toFixed(3);
+  ctx.clearRect(0,0,vw,vh);
+  drawWorldTime({time, sky:SKY_CONTEXT[skySel.value]});
+  requestAnimationFrame(loop);
+}
+loop();
+</script>
+</body>
+</html>
